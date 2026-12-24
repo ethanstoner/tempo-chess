@@ -1,11 +1,15 @@
 # Tempo
 
 A chess engine written from scratch in C++20, with a neural-network evaluation trained on
-its own games. It plays at about **2980 on Stockfish 19's strength-limited scale** and runs
+its own games. It plays at **2976 on Stockfish 19's strength-limited scale** and runs
 live on Lichess as a BOT. Every strength change after the first version was kept or thrown
 out based on measured games, not intuition.
 
-![Tempo's score against Stockfish 19 at each strength setting, v0.1, v0.2 and v0.4](docs/strength.svg)
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/strength-by-version-dark.png">
+  <source media="(max-width: 600px)" srcset="docs/strength-by-version-light.png">
+  <img alt="Tempo's score against Stockfish 19 at each strength setting, v0.1, v0.2 and v0.4" src="docs/strength.svg">
+</picture>
 
 ### Highlights
 
@@ -23,6 +27,8 @@ out based on measured games, not intuition.
   official `lichess-bot` bridge, rated around 2600 blitz against other bots.
 
 **C++20 · CMake · Python · PyTorch · CUDA · fastchess · Stockfish (as a sparring partner) · lichess-bot**
+
+Built with AI assistance.
 
 ## Overview
 
