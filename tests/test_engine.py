@@ -4,7 +4,8 @@
   the key computed from scratch for the resulting FEN.
 - Eval symmetry: a position and its colour-flipped mirror score the same.
 - Tactics: forced mates the search must find, reported as "mate N".
-- Protocol: "stop" ends "go infinite" promptly, and every bestmove is legal.
+- Protocol: "stop" ends "go infinite" promptly, and 1 s on the clock is not overspent.
+  tests/test_uci.py covers the rest of the protocol.
 
 Usage: python tests/test_engine.py [path/to/tempo]
 """
@@ -51,7 +52,10 @@ class Engine:
     def read_until(self, prefix, timeout=30):
         lines, t0 = [], time.time()
         while time.time() - t0 < timeout:
-            line = self.p.stdout.readline().strip()
+            line = self.p.stdout.readline()
+            if not line:
+                sys.exit(f"engine exited with code {self.p.wait()} while waiting for {prefix}")
+            line = line.strip()
             lines.append(line)
             if line.startswith(prefix):
                 return lines
@@ -148,7 +152,10 @@ def check_protocol(eng, failures):
 
 
 def main():
-    eng = Engine(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ENGINE)
+    path = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ENGINE)
+    if not path.is_file():
+        sys.exit(f"engine not found: {path}\nbuild it first: cmake -S . -B build -G Ninja && cmake --build build")
+    eng = Engine(path)
     eng.send("uci")
     eng.read_until("uciok")
     failures = []

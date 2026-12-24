@@ -11,11 +11,12 @@
 struct Limits {
     int depth = MAX_PLY - 1;
     i64 nodes = 0;
-    i64 movetime = 0;
-    i64 time[2] = {0, 0};
+    i64 movetime = -1;      // -1: not given; 0 is a real, empty budget
+    i64 time[2] = {-1, -1}; // likewise
     i64 inc[2] = {0, 0};
     int movestogo = 0;
     bool infinite = false;
+    std::vector<Move> searchmoves; // root moves to consider; empty means all
 };
 
 struct SearchResult {
@@ -65,6 +66,7 @@ private:
     int* cont_entry(int ply, int back);
     const int* cont_entry(int ply, int back) const;
     void check_limits();
+    bool allowed_at_root(Move m) const;
     i64 elapsed() const;
 
     Limits limits;
@@ -97,10 +99,20 @@ public:
     SearchResult go(Position& pos, const Limits& limits, bool verbose);
     void clear();
 
+    // The caller arms the engine before handing go() to a thread. A stop that
+    // arrives before that thread is running then still ends the search.
+    void arm() { stopRequested = false; }
+    void request_stop() {
+        stopRequested = true;
+        shared.stop = true;
+    }
+    bool stop_requested() const { return stopRequested; }
+
     SharedState shared;
     int moveOverhead = 50;
 
 private:
+    std::atomic<bool> stopRequested{false};
     std::vector<std::unique_ptr<Search>> workers;
 };
 

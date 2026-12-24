@@ -54,7 +54,7 @@ public:
     bool see_ge(Move m, int threshold) const { return see(m) >= threshold; }
 
     bool is_repetition() const;
-    bool is_draw(int ply) const;
+    bool is_draw() const;
     bool insufficient_material() const;
     bool has_non_pawn(int c) const {
         return colors[c] & (pieces[KNIGHT] | pieces[BISHOP] | pieces[ROOK] | pieces[QUEEN]);

@@ -16,4 +16,5 @@ struct PackedPosition {
 #pragma pack(pop)
 static_assert(sizeof(PackedPosition) == 32);
 
-void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPerMove);
+// Appends to `path`. Returns false if the file can't be written.
+bool run_datagen(const char* path, i64 targetPositions, int threads, int nodesPerMove);

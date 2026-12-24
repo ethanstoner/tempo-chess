@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <random>
 #include <thread>
@@ -63,14 +64,18 @@ bool has_legal_move(Position& pos) {
 
 } // namespace
 
-void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPerMove) {
+bool run_datagen(const char* path, i64 targetPositions, int threads, int nodesPerMove) {
+    std::error_code ignored; // a folder that can't be created shows up as a failed open
+    if (const auto dir = std::filesystem::path(path).parent_path(); !dir.empty())
+        std::filesystem::create_directories(dir, ignored);
     FILE* out = std::fopen(path, "ab");
     if (!out) {
-        std::printf("cannot open %s\n", path);
-        return;
+        std::printf("cannot open %s for writing\n", path);
+        return false;
     }
     std::mutex outMutex;
     std::atomic<i64> written{0}, games{0};
+    std::atomic<bool> failed{false};
     const auto t0 = std::chrono::steady_clock::now();
 
     auto worker = [&](int id) {
@@ -81,7 +86,7 @@ void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPe
         limits.nodes = nodesPerMove;
         std::vector<PackedPosition> game;
 
-        while (written.load() < targetPositions) {
+        while (written.load() < targetPositions && !failed) {
             Position pos;
             if (!play_random_opening(pos, rng)) continue;
             search.clear();
@@ -94,7 +99,7 @@ void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPe
                     if (pos.in_check()) result = pos.side_to_move() == WHITE ? 0 : 2;
                     break;
                 }
-                if (pos.is_draw(1)) break;
+                if (pos.is_draw()) break;
 
                 SearchResult r = search.go(pos, limits, false);
                 const int whiteScore = pos.side_to_move() == WHITE ? r.score : -r.score;
@@ -114,7 +119,7 @@ void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPe
             for (auto& p : game) p.result = u8(result);
             {
                 std::lock_guard<std::mutex> lock(outMutex);
-                std::fwrite(game.data(), sizeof(PackedPosition), game.size(), out);
+                if (std::fwrite(game.data(), sizeof(PackedPosition), game.size(), out) != game.size()) failed = true;
             }
             const i64 total = written += i64(game.size());
             const i64 g = ++games;
@@ -129,6 +134,11 @@ void run_datagen(const char* path, i64 targetPositions, int threads, int nodesPe
     std::vector<std::thread> pool;
     for (int i = 0; i < threads; i++) pool.emplace_back(worker, i);
     for (auto& t : pool) t.join();
-    std::fclose(out);
+    if (std::fclose(out) != 0) failed = true;
+    if (failed) {
+        std::printf("write to %s failed (disk full?)\n", path);
+        return false;
+    }
     std::printf("done: %lld games, %lld positions -> %s\n", (long long)games.load(), (long long)written.load(), path);
+    return true;
 }

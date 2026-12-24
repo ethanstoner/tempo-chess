@@ -46,7 +46,10 @@ class Engine:
         self.p.stdin.flush()
         moves, total, ms = {}, None, 0
         while True:
-            line = self.p.stdout.readline().strip()
+            line = self.p.stdout.readline()
+            if not line:
+                sys.exit(f"engine exited with code {self.p.wait()} during: position fen {fen}")
+            line = line.strip()
             if line.startswith("Nodes:"):
                 total = int(line.split()[1])
             elif line.startswith("Time:"):
@@ -106,6 +109,8 @@ def main():
     ap.add_argument("--random", type=int, default=200, help="random positions to diff against python-chess")
     args = ap.parse_args()
 
+    if not Path(args.engine).is_file():
+        sys.exit(f"engine not found: {args.engine}\nbuild it first: cmake -S . -B build -G Ninja && cmake --build build")
     eng = Engine(args.engine)
     failures = 0
     total_nodes = total_ms = 0

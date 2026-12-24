@@ -111,7 +111,15 @@ bool Position::set_fen(const std::string& fen) {
             file++;
         }
     }
-    if (popcount(pcs(WHITE, KING)) != 1 || popcount(pcs(BLACK, KING)) != 1) return false;
+    // Only material a real game can reach: the move list, the training record
+    // and pawn move generation all rely on it.
+    if ((pieces[PAWN] & (RANK_1 | RANK_8)) != 0) return false;
+    for (int c = WHITE; c <= BLACK; c++) {
+        const auto extra = [&](int pt, int start) { return std::max(0, popcount(pcs(c, pt)) - start); };
+        if (popcount(pcs(c, KING)) != 1) return false;
+        if (popcount(pcs(c, PAWN)) + extra(KNIGHT, 2) + extra(BISHOP, 2) + extra(ROOK, 2) + extra(QUEEN, 1) > 8)
+            return false;
+    }
 
     side = stm == "b" ? BLACK : WHITE;
     castling = 0;
@@ -121,14 +129,27 @@ bool Position::set_fen(const std::string& fen) {
         if (c == 'k') castling |= BK;
         if (c == 'q') castling |= BQ;
     }
+    // Drop rights whose king or rook isn't on its home square.
+    for (int c = WHITE; c <= BLACK; c++) {
+        const int home = c == WHITE ? 0 : 56, rook = make_piece(c, ROOK);
+        const bool king = board[home + 4] == make_piece(c, KING);
+        if (!king || board[home + 7] != rook) castling &= ~(c == WHITE ? WK : BK);
+        if (!king || board[home] != rook) castling &= ~(c == WHITE ? WQ : BQ);
+    }
+    // Likewise an en-passant square with no pawn that just passed it.
     ep = NO_SQ;
-    if (epStr.size() == 2) {
-        int sq = make_sq(epStr[0] - 'a', epStr[1] - '1');
-        if (PawnAttacks[side ^ 1][sq] & pcs(side, PAWN)) ep = sq;
+    if (epStr.size() == 2 && epStr[0] >= 'a' && epStr[0] <= 'h' && epStr[1] == (side == WHITE ? '6' : '3')) {
+        const int sq = make_sq(epStr[0] - 'a', epStr[1] - '1');
+        const int passed = sq + (side == WHITE ? -8 : 8);
+        if (board[sq] == NO_PIECE && board[passed] == make_piece(side ^ 1, PAWN) &&
+            (PawnAttacks[side ^ 1][sq] & pcs(side, PAWN)))
+            ep = sq;
     }
     halfmove = 0;
     fullmove = 1;
     in >> halfmove >> fullmove;
+    halfmove = std::clamp(halfmove, 0, 9999);
+    fullmove = std::clamp(fullmove, 1, 9999);
 
     if (side == BLACK) key ^= zobrist::side;
     key ^= zobrist::castle[castling];
@@ -462,6 +483,12 @@ bool Position::insufficient_material() const {
     return popcount(pieces[KNIGHT] | pieces[BISHOP]) <= 1;
 }
 
-bool Position::is_draw(int) const {
-    return halfmove >= 100 || insufficient_material() || is_repetition();
+bool Position::is_draw() const {
+    if (insufficient_material() || is_repetition()) return true;
+    if (halfmove < 100) return false;
+    // Checkmate on the hundredth half-move takes precedence over the draw.
+    if (!in_check()) return true;
+    MoveList list;
+    generate<GEN_ALL>(list);
+    return std::any_of(list.begin(), list.end(), [this](Move m) { return is_legal(m); });
 }

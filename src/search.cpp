@@ -119,6 +119,11 @@ void Search::score_moves(const Position& pos, MoveList& list, int* scores, Move 
     }
 }
 
+bool Search::allowed_at_root(Move m) const {
+    const auto& only = limits.searchmoves;
+    return only.empty() || std::find(only.begin(), only.end(), m) != only.end();
+}
+
 int Search::qsearch(Position& pos, int alpha, int beta, int ply) {
     pvLen[ply] = ply;
     if ((nodes & 2047) == 0) check_limits();
@@ -126,7 +131,7 @@ int Search::qsearch(Position& pos, int alpha, int beta, int ply) {
     nodes++;
     seldepth = std::max(seldepth, ply);
 
-    if (pos.is_draw(ply)) return 0;
+    if (pos.is_draw()) return 0;
     const bool inCheck = pos.in_check();
     if (ply >= MAX_PLY - 1) return inCheck ? 0 : evaluate(pos);
 
@@ -196,7 +201,7 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
     seldepth = std::max(seldepth, ply);
 
     if (!root) {
-        if (pos.is_draw(ply)) return 0;
+        if (pos.is_draw()) return 0;
         if (ply >= MAX_PLY - 1) return inCheck ? 0 : evaluate(pos);
         alpha = std::max(alpha, -MATE + ply);
         beta = std::min(beta, MATE - ply - 1);
@@ -249,6 +254,7 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
     for (int i = 0; i < list.size; i++) {
         Move m = pick_next(list, scores, i);
         if (!pos.is_legal(m)) continue;
+        if (root && !allowed_at_root(m)) continue;
         const bool quiet = is_quiet(m);
 
         if (!root && best > -MATE_BOUND) {
@@ -324,17 +330,19 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
 SearchResult Search::go(Position& pos, const Limits& lim, bool verbose) {
     limits = lim;
     start = std::chrono::steady_clock::now();
-    if (owned) stop = false; // with shared state the Engine resets the flag
+    if (owned) { // with shared state the Engine does both, before any thread starts
+        stop = false;
+        tt.new_search();
+    }
     nodes = 0;
     rootBest = NO_MOVE;
-    if (id == 0) tt.new_search();
     std::memset(killers, 0, sizeof(killers));
 
     softLimit = hardLimit = 0;
     const int us = pos.side_to_move();
-    if (limits.movetime) {
+    if (limits.movetime >= 0) {
         softLimit = hardLimit = std::max<i64>(1, limits.movetime - moveOverhead);
-    } else if (limits.time[us] && !limits.infinite) {
+    } else if (limits.time[us] >= 0 && !limits.infinite) {
         const i64 t = std::max<i64>(1, limits.time[us] - moveOverhead);
         const i64 inc = limits.inc[us];
         const int mtg = limits.movestogo ? std::min(limits.movestogo, 40) : 40;
@@ -400,7 +408,7 @@ SearchResult Search::go(Position& pos, const Limits& lim, bool verbose) {
         MoveList list;
         pos.generate<GEN_ALL>(list);
         for (Move m : list)
-            if (pos.is_legal(m)) {
+            if (pos.is_legal(m) && allowed_at_root(m)) {
                 result.best = m;
                 break;
             }
@@ -425,10 +433,13 @@ void Engine::clear() {
 
 SearchResult Engine::go(Position& pos, const Limits& limits, bool verbose) {
     shared.stop = false;
+    if (stopRequested) shared.stop = true; // stopped before this thread got going
+    shared.tt.new_search();
     workers[0]->moveOverhead = moveOverhead;
 
     Limits helperLimits;
     helperLimits.depth = limits.depth;
+    helperLimits.searchmoves = limits.searchmoves;
     std::vector<std::thread> helpers;
     for (size_t i = 1; i < workers.size(); i++)
         helpers.emplace_back([this, i, copy = pos, helperLimits]() mutable { workers[i]->go(copy, helperLimits, false); });

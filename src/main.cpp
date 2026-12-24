@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <new>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -74,16 +76,18 @@ void bench(Engine& search, int depth) {
         "r1b1k2r/ppppnppp/2n2q2/2b5/3NP3/2P1B3/PP3PPP/RN1QKB1R w KQkq - 0 7",
     };
     i64 total = 0;
-    auto t0 = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration spent{0}; // searching only, not clearing the hash table
     for (const char* fen : FENS) {
         Position pos;
         if (!pos.set_fen(fen)) std::printf("bad bench fen: %s\n", fen);
         search.clear();
         Limits lim;
         lim.depth = depth;
+        const auto t0 = std::chrono::steady_clock::now();
         total += search.go(pos, lim, false).nodes;
+        spent += std::chrono::steady_clock::now() - t0;
     }
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(spent).count();
     std::printf("Nodes: %lld\nNPS: %lld\nTime: %lld ms\n", (long long)total, (long long)(total * 1000 / (ms ? ms : 1)),
                 (long long)ms);
     std::fflush(stdout);
@@ -106,26 +110,45 @@ void set_position(Position& pos, std::istringstream& in) {
     }
     while (in >> token) {
         Move m = pos.parse_uci(token);
-        if (m == NO_MOVE) break;
+        if (m == NO_MOVE) {
+            std::printf("info string illegal move %s, ignoring it and everything after it\n", token.c_str());
+            break;
+        }
         pos.do_move(m);
     }
 }
 
-Limits parse_go(std::istringstream& in) {
+Limits parse_go(std::istringstream& in, const Position& pos) {
     Limits lim;
     std::string token;
+    bool bounded = false, inMoves = false;
+    // An empty or flagged clock is still a clock: move at once, never search without a limit.
+    auto read = [&in](i64& value, i64 least) {
+        in >> value;
+        value = std::max(value, least);
+    };
     while (in >> token) {
-        if (token == "wtime") in >> lim.time[WHITE];
-        else if (token == "btime") in >> lim.time[BLACK];
+        if (inMoves) {
+            if (const Move m = pos.parse_uci(token); m != NO_MOVE) {
+                lim.searchmoves.push_back(m);
+                continue;
+            }
+        }
+        inMoves = token == "searchmoves";
+        bounded |= token == "movetime" || token == "depth" || token == "nodes" || token == "mate" ||
+                   token == (pos.side_to_move() == WHITE ? "wtime" : "btime");
+        if (token == "wtime") read(lim.time[WHITE], 0);
+        else if (token == "btime") read(lim.time[BLACK], 0);
         else if (token == "winc") in >> lim.inc[WHITE];
         else if (token == "binc") in >> lim.inc[BLACK];
         else if (token == "movestogo") in >> lim.movestogo;
         else if (token == "depth") in >> lim.depth;
-        else if (token == "nodes") in >> lim.nodes;
-        else if (token == "movetime") in >> lim.movetime;
+        else if (token == "nodes") read(lim.nodes, 1);
+        else if (token == "movetime") read(lim.movetime, 0);
         else if (token == "infinite") lim.infinite = true;
     }
     lim.depth = std::clamp(lim.depth, 1, MAX_PLY - 1);
+    if (!bounded) lim.infinite = true; // a bare "go"
     return lim;
 }
 
@@ -141,14 +164,13 @@ int main(int argc, char** argv) {
     Position pos;
 
     if (argc > 1 && std::string(argv[1]) == "datagen") {
-        if (argc < 6) {
+        if (argc < 6 || std::atoll(argv[3]) < 1 || std::atoi(argv[4]) < 1 || std::atoi(argv[5]) < 1) {
             std::printf("usage: tempo datagen <out.bin> <positions> <threads> <nodes-per-move> [hce|nnue]\n");
             return 1;
         }
         USE_NNUE = argc > 6 && std::string(argv[6]) == "nnue";
         std::printf("datagen with the %s evaluation\n", USE_NNUE ? "NNUE" : "hand-written");
-        run_datagen(argv[2], std::atoll(argv[3]), std::atoi(argv[4]), std::atoi(argv[5]));
-        return 0;
+        return run_datagen(argv[2], std::atoll(argv[3]), std::atoi(argv[4]), std::atoi(argv[5])) ? 0 : 1;
     }
     if (argc > 1 && std::string(argv[1]) == "bench") {
         bench(search, argc > 2 ? std::atoi(argv[2]) : 10);
@@ -156,11 +178,12 @@ int main(int argc, char** argv) {
     }
 
     std::thread worker;
+    bool infinite = false; // the running search only ends when told to
     auto join = [&] {
         if (worker.joinable()) worker.join();
     };
     auto stop_search = [&] {
-        search.shared.stop = true;
+        search.request_stop();
         join();
     };
 
@@ -185,10 +208,18 @@ int main(int argc, char** argv) {
             while (in >> token && token != "value") name += (name.empty() ? "" : " ") + token;
             in >> value;
             stop_search();
-            if (name == "Hash") search.shared.tt.resize(std::clamp(std::atoi(value.c_str()), 1, 4096));
-            else if (name == "Threads") search.set_threads(std::clamp(std::atoi(value.c_str()), 1, 128));
-            else if (name == "UseNNUE") USE_NNUE = value == "true";
-            else if (name == "Move Overhead") search.moveOverhead = std::max(0, std::atoi(value.c_str()));
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (name == "hash") {
+                try {
+                    search.shared.tt.resize(std::clamp(std::atoi(value.c_str()), 1, 4096));
+                } catch (const std::bad_alloc&) {
+                    std::printf("info string not enough memory for Hash %s, keeping the old size\n", value.c_str());
+                }
+            } else if (name == "threads") search.set_threads(std::clamp(std::atoi(value.c_str()), 1, 128));
+            else if (name == "usennue") {
+                USE_NNUE = value == "true";
+                search.clear(); // the hash table holds the other evaluation's scores
+            } else if (name == "move overhead") search.moveOverhead = std::max(0, std::atoi(value.c_str()));
         } else if (cmd == "ucinewgame") {
             stop_search();
             search.clear();
@@ -206,11 +237,13 @@ int main(int argc, char** argv) {
                 perft_divide(pos, depth);
                 continue;
             }
-            Limits lim = parse_go(in);
+            Limits lim = parse_go(in, pos);
+            infinite = lim.infinite;
+            search.arm();
             worker = std::thread([&search, lim, copy = pos]() mutable {
                 SearchResult r = search.go(copy, lim, true);
                 // UCI forbids sending bestmove during "go infinite" until told to stop.
-                while (lim.infinite && !search.shared.stop) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                while (lim.infinite && !search.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 std::printf("bestmove %s\n", move_to_uci(r.best).c_str());
                 std::fflush(stdout);
             });
@@ -225,10 +258,12 @@ int main(int argc, char** argv) {
             int depth = 10;
             in >> depth;
             stop_search();
+            search.arm();
             bench(search, depth);
         }
         std::fflush(stdout);
     }
+    if (infinite) stop_search(); // input closed: nobody is left to send "stop"
     join();
     return 0;
 }
