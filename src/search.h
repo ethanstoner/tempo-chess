@@ -66,6 +66,8 @@ private:
     int* cont_entry(int ply, int back);
     const int* cont_entry(int ply, int back) const;
     void check_limits();
+    // Depth 1 always finishes, however early the stop, so there is a searched move to play.
+    bool stopped() const { return stop && rootDepth > 1; }
     bool allowed_at_root(Move m) const;
     i64 elapsed() const;
 

@@ -80,7 +80,10 @@ def test_stop_right_after_go():
     for _ in range(20):
         with Engine() as e:
             e.send("position startpos\ngo infinite\nstop")
-            assert chess.Move.from_uci(e.bestmove()) in chess.Board().legal_moves
+            out = e.read_until("bestmove")
+            assert chess.Move.from_uci(out[-1].split()[1]) in chess.Board().legal_moves
+            # Depth 1 always completes, so the answer is a searched move.
+            assert " pv " + out[-1].split()[1] in out[-2], out
 
 
 def test_infinite_waits_for_stop():

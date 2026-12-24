@@ -194,7 +194,7 @@ The build tunes for the local CPU (`-march=native`). For a binary to copy to ano
 machine, configure with `-DTEMPO_NATIVE=OFF`.
 
 `tempo` waits for UCI commands on standard input. To see it search, type
-`position startpos`, then `go depth 12`, then `quit`.
+`position startpos`, then `go depth 12`, and `quit` once it answers.
 
 Training a network (needs PyTorch and NumPy; CUDA recommended):
 

@@ -74,7 +74,7 @@ i64 Search::elapsed() const {
 void Search::check_limits() {
     publishedNodes.store(nodes, std::memory_order_relaxed);
     if (id != 0) return; // helpers stop when thread 0 raises the shared flag
-    if (rootDepth <= 1) return; // always finish depth 1 so there is a move to play
+    if (rootDepth <= 1) return; // see stopped()
     if (limits.nodes && nodes >= limits.nodes) stop = true;
     if (hardLimit && elapsed() >= hardLimit) stop = true;
 }
@@ -127,7 +127,7 @@ bool Search::allowed_at_root(Move m) const {
 int Search::qsearch(Position& pos, int alpha, int beta, int ply) {
     pvLen[ply] = ply;
     if ((nodes & 2047) == 0) check_limits();
-    if (stop) return 0;
+    if (stopped()) return 0;
     nodes++;
     seldepth = std::max(seldepth, ply);
 
@@ -170,7 +170,7 @@ int Search::qsearch(Position& pos, int alpha, int beta, int ply) {
         pos.do_move(m);
         int score = -qsearch(pos, -beta, -alpha, ply + 1);
         pos.undo_move();
-        if (stop) return 0;
+        if (stopped()) return 0;
 
         if (score > best) {
             best = score;
@@ -196,7 +196,7 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
     if (depth <= 0) return qsearch(pos, alpha, beta, ply);
 
     if ((nodes & 2047) == 0) check_limits();
-    if (stop) return 0;
+    if (stopped()) return 0;
     nodes++;
     seldepth = std::max(seldepth, ply);
 
@@ -233,7 +233,7 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
             pos.do_null();
             int score = -negamax(pos, -beta, -beta + 1, depth - 1 - R, ply + 1, false);
             pos.undo_null();
-            if (stop) return 0;
+            if (stopped()) return 0;
             if (score >= beta) return score >= MATE_BOUND ? beta : score;
         }
     }
@@ -291,7 +291,7 @@ int Search::negamax(Position& pos, int alpha, int beta, int depth, int ply, bool
             if (score > alpha && score < beta) score = -negamax(pos, -beta, -alpha, newDepth, ply + 1, true);
         }
         pos.undo_move();
-        if (stop) return 0;
+        if (stopped()) return 0;
 
         if (score > best) {
             best = score;
@@ -366,7 +366,7 @@ SearchResult Search::go(Position& pos, const Limits& lim, bool verbose) {
         }
         while (true) {
             score = negamax(pos, alpha, beta, rootDepth, 0, true);
-            if (stop) break;
+            if (stopped()) break;
             if (score <= alpha) {
                 beta = (alpha + beta) / 2;
                 alpha = std::max(-INF, score - delta);
@@ -379,7 +379,7 @@ SearchResult Search::go(Position& pos, const Limits& lim, bool verbose) {
         }
 
         if (rootBest != NO_MOVE) result.best = rootBest;
-        if (stop && rootDepth > 1) break;
+        if (stopped()) break;
 
         prevScore = score;
         result.score = score;
