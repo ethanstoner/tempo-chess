@@ -14,13 +14,13 @@ out based on measured games, not intuition.
 ### Highlights
 
 - **Rated 2976 (95% CI 2933–3019)** against Stockfish 19's `UCI_Elo` levels, on one
-  thread, up from 2688 for the first version. It beats Stockfish's 2800 setting 70% of
-  the time and scores 27% against its maximum (3190).
+  thread, up from 2688 for the first version. It scores 70% against Stockfish's 2800
+  setting (63 wins, 14 draws, 23 losses) and 27% against its maximum (3190).
 - **NNUE evaluation trained end to end on my own data.** I generated 120M self-play
   positions, trained in PyTorch on an RTX 4090, and run the net with integer inference in
   C++. The first net won **+175 ± 32 Elo** against the hand-written eval; three more rounds
   of retraining added **+129**, **+113** and **+61** head to head, all accepted by SPRT.
-- **Lazy SMP multithreading: +269 ± 65 Elo** at 8 threads vs 1, with the same code.
+- **Lazy SMP multithreading: +269 ± 65 Elo** at 8 threads vs 1, measured on v0.2.
 - **Move generation matches all 32 published perft counts** (610M nodes, 144M nodes/s) and
   a move-by-move diff against python-chess.
 - **Live on Lichess** as [prospedplayer](https://lichess.org/@/prospedplayer) through the
@@ -110,11 +110,14 @@ Training loop:  tempo datagen ──► data/*.bin ──► tools/nnue/train.py
   - quiescence search
 - **Lazy SMP.** Threads search the same root and cooperate through the shared hash table.
   At 8 threads it reaches 20.3M nodes/s vs 2.4M on 1, and **+269 ± 65 Elo** (100 games,
-  65 W / 35 D / 0 L).
+  65 W / 35 D / 0 L). That match used v0.2 with the hand-written eval and has not been
+  repeated with the network. Each hash slot is two atomic words, with the key XORed into
+  the data, so an entry half-overwritten by another thread reads as a miss.
 - **Time management fixed from a live Lichess game.** At 5+2 the engine spent 190s of its
   300s on the first 20 moves. It only checked its budget between iterations, and each
   iteration costs about twice the last. New iterations now start only in the first half of
-  the budget, and no single move may use more than 1/8 of the clock. A simulated 5+2 game
+  the budget, and no single move may use more than 1/8 of the clock plus half the
+  increment. A simulated 5+2 game
   keeps 160s after 60 moves.
 
 ### Measurement
@@ -134,7 +137,8 @@ Training loop:  tempo datagen ──► data/*.bin ──► tools/nnue/train.py
   - −105 vs the hand-set eval, with rare features frozen
   - −139 vs the hand-set eval, with rare features and material frozen
 
-  All three were 400-game matches.
+  All three were 400-game matches at 8s + 0.08s. In the −105 match 19 games ended on time,
+  14 of them lost by the hand-set build, and in the +94 eval-terms match 9 did (4 and 5).
 
 <details>
 <summary>Sample game: Tempo mates Stockfish 19 (UCI_Elo 2800) with two rooks</summary>
@@ -189,6 +193,9 @@ cmake --build build
 The build tunes for the local CPU (`-march=native`). For a binary to copy to another
 machine, configure with `-DTEMPO_NATIVE=OFF`.
 
+`tempo` waits for UCI commands on standard input. To see it search, type
+`position startpos`, then `go depth 12`, then `quit`.
+
 Training a network (needs PyTorch and NumPy; CUDA recommended):
 
 ```sh
@@ -205,7 +212,8 @@ Needs a fresh Lichess account that has never played a game and an API token with
 `deploy/config.yml` holds a placeholder and never the real token. The scripts clone the
 official `lichess-bot` into `deploy/lichess-bot/` and set up a Python venv on first run.
 
-Windows (PowerShell):
+Windows (PowerShell; if scripts are disabled, first run
+`Set-ExecutionPolicy -Scope Process Bypass`):
 
 ```powershell
 $env:LICHESS_BOT_TOKEN = "lip_..."
@@ -229,7 +237,11 @@ The Python tests need `python-chess` and run against `build/tempo`:
 pip install chess
 python tests/perft.py --deep     # 32 published perft counts + 200-position python-chess diff
 python tests/test_engine.py      # Zobrist, eval symmetry, 13 forced mates, UCI stop, time use
+python tests/test_uci.py         # UCI edge cases, bad FENs, draw rules, legal self-play
 ```
+
+On Linux, `cmake -S . -B build-tsan -G Ninja -DTEMPO_SANITIZE=thread` builds with
+ThreadSanitizer (or `address,undefined`), and `test_uci.py build-tsan/tempo` runs against it.
 
 Two more checks need extra setup:
 
@@ -248,6 +260,11 @@ Two more checks need extra setup:
 - **Forced mates:** 13 positions labelled by Stockfish at depth 30. Mates up to mate in 4
   must be found at the exact length.
 - **UCI protocol:** `stop` returns within 200 ms, and a 1-second clock is not overspent.
+
+`test_uci.py` covers the cases a GUI or a bad input can trigger: a `stop` sent right after
+`go infinite`, empty clocks, `searchmoves`, closed input, impossible FENs, checkmate on the
+100th half-move, and self-play on 1 and 4 threads with every move and principal variation
+checked by python-chess.
 
 Reproducing the strength numbers needs three external files in `tools/`, none of them in
 this repository: a [fastchess](https://github.com/Disservin/fastchess) binary, a
