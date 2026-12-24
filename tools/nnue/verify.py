@@ -13,6 +13,7 @@ incrementally updated accumulator; that must agree with a fresh build too.
 import argparse
 import random
 import subprocess
+from pathlib import Path
 
 import chess
 import numpy as np
@@ -46,6 +47,9 @@ def main():
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--positions", type=int, default=300)
     args = ap.parse_args()
+    for path in (args.weights_pt, args.engine):
+        if not Path(path).is_file():
+            raise SystemExit(f"{path} not found; the .pt checkpoint is written by train.py, the engine by the CMake build")
 
     net = Net(args.hidden)
     net.load_state_dict(torch.load(args.weights_pt, map_location="cpu"))
@@ -65,14 +69,15 @@ def main():
         num = v * SCALE
         return abs(num) // (QA * QB) * (1 if num >= 0 else -1)
 
-    eng = subprocess.Popen([args.engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    eng = subprocess.Popen([str(Path(args.engine).resolve())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     eng.stdin.write("setoption name UseNNUE value true\n")
 
     def engine_eval(position):
         eng.stdin.write(f"position {position}\nd\n")
         eng.stdin.flush()
         while not (line := eng.stdout.readline()).startswith("key"):
-            pass
+            if not line:
+                raise SystemExit("the engine exited")
         return int(line.split()[-1])
 
     rng = random.Random(3)

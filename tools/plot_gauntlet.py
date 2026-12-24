@@ -40,6 +40,11 @@ def y_of(pct):
 
 def main():
     series = [arg.split(":", 1) for arg in sys.argv[1:]]
+    if len(series) not in COLORS or any(len(s) != 2 for s in series):
+        sys.exit('usage: python tools/plot_gauntlet.py <tag>:"<label>" ...  (one to three series)')
+    for tag, _ in series:
+        if not any(score(tag, lv) for lv in LEVELS):
+            sys.exit(f"no finished matches/gauntlet_{tag}_sf*.log; run tools/match.py gauntlet --tag {tag} first")
     css_light, css_dark, marks, all_pts = [], [], [], []
     for i, (tag, label) in enumerate(series):
         light, dark = COLORS[len(series)][i]

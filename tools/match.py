@@ -27,6 +27,13 @@ BOOK = ROOT / "tools" / "8moves_v3.pgn"
 MATCHES = ROOT / "matches"
 
 
+def require(*paths):
+    missing = [str(p) for p in paths if not Path(p).is_file()]
+    if missing:
+        sys.exit("missing: " + ", ".join(missing) + "\nThe engine comes from the CMake build; fastchess, Stockfish "
+                 "and the opening book are downloads (see Testing in the README).")
+
+
 def run(args, tag):
     MATCHES.mkdir(exist_ok=True)
     log = MATCHES / f"{tag}.log"
@@ -35,8 +42,10 @@ def run(args, tag):
            "-pgnout", f"file={MATCHES / (tag + '.pgn')}",
            "-recover"]
     with open(log, "w") as f:
-        subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=MATCHES)
+        code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=MATCHES).returncode
     text = log.read_text()
+    if code or "Results of" not in text:
+        sys.exit(f"fastchess did not finish (exit code {code}); see {log}")
     # fastchess prints a running summary; the last one is the final result.
     blocks = text.split("Results of")
     final = blocks[-1] if len(blocks) > 1 else text
@@ -53,6 +62,7 @@ def field(pattern, text, default="?"):
 
 def gauntlet(a):
     engine = Path(a.engine).resolve()
+    require(engine, FASTCHESS, STOCKFISH, BOOK)
     print(f"{'opponent':<14}{'games':>6}{'W':>5}{'D':>5}{'L':>5}{'score':>8}  Elo diff")
     for level in a.levels:
         tag = f"gauntlet_{a.tag}_sf{level}"
@@ -69,6 +79,7 @@ def gauntlet(a):
 
 
 def sprt(a):
+    require(a.new, a.old, FASTCHESS, BOOK)
     tag = f"sprt_{a.tag}"
     out = run(["-engine", f"cmd={Path(a.new).resolve()}", "name=new",
                "-engine", f"cmd={Path(a.old).resolve()}", "name=old",

@@ -126,6 +126,9 @@ def main():
     net = Net(args.hidden).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.0)
     steps_per_epoch = len(train) // args.batch
+    if steps_per_epoch == 0:
+        raise SystemExit(f"{len(train):,} training positions don't fill one batch of {args.batch:,}; "
+                         "generate more data or pass a smaller --batch")
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs * steps_per_epoch, eta_min=args.lr * 0.01)
     val_feats, val_t = features(val, device), targets(val, args.lam, device)
 

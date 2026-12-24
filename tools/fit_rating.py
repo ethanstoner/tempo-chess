@@ -20,7 +20,10 @@ def games(tag):
     for log in sorted((ROOT / "matches").glob(f"gauntlet_{tag}_sf*.log")):
         level = int(re.search(r"_sf(\d+)\.log$", log.name).group(1))
         final = log.read_text().split("Results of")[-1]
-        w, d, l = (int(re.search(k + r": (\d+)", final).group(1)) for k in ("Wins", "Draws", "Losses"))
+        found = [re.search(k + r": (\d+)", final) for k in ("Wins", "Draws", "Losses")]
+        if not all(found):
+            sys.exit(f"{log} has no final result; the match did not finish")
+        w, d, l = (int(m.group(1)) for m in found)
         out.append((level, w + d / 2, w + d + l))
     return out
 
@@ -34,8 +37,12 @@ def loglik(r, data):
 
 
 def main():
+    if len(sys.argv) < 2:
+        sys.exit("usage: python tools/fit_rating.py <tag> [<tag> ...]")
     for tag in sys.argv[1:]:
         data = games(tag)
+        if not data:
+            sys.exit(f"no logs matching matches/gauntlet_{tag}_sf*.log; run tools/match.py gauntlet --tag {tag} first")
         grid = range(1500, 4000)
         best = max(grid, key=lambda r: loglik(r, data))
         cut = loglik(best, data) - 1.92
